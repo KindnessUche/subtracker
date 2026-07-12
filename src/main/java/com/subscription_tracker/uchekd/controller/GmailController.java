@@ -1,5 +1,7 @@
 package com.subscription_tracker.uchekd.controller;
 
+import com.subscription_tracker.uchekd.dto.ExtractedSubscription;
+import com.subscription_tracker.uchekd.dto.GmailMessageSummary;
 import com.subscription_tracker.uchekd.dto.GoogleTokenResponse;
 import com.subscription_tracker.uchekd.model.GmailConnection;
 import com.subscription_tracker.uchekd.model.User;
@@ -7,6 +9,8 @@ import com.subscription_tracker.uchekd.repository.GmailConnectionRepository;
 import com.subscription_tracker.uchekd.repository.UserRepository;
 import com.subscription_tracker.uchekd.security.OAuthStateStore;
 import com.subscription_tracker.uchekd.security.TokenEncryptionService;
+import com.subscription_tracker.uchekd.service.GeminiExtractionService;
+import com.subscription_tracker.uchekd.service.GmailSyncService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -22,6 +26,7 @@ import org.springframework.web.util.UriComponentsBuilder;
 
 import java.net.URI;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 
 @RestController
@@ -32,6 +37,8 @@ public class GmailController {
     @Autowired private GmailConnectionRepository gmailConnectionRepository;
     @Autowired private TokenEncryptionService tokenEncryptionService;
     @Autowired private OAuthStateStore oAuthStateStore;
+    @Autowired private GmailSyncService gmailSyncService;
+    @Autowired private GeminiExtractionService geminiExtractionService;
 
     @Value("${google.client-id}")
     private String clientId;
@@ -131,5 +138,34 @@ public class GmailController {
         User user = userRepository.findByEmail(userDetails.getUsername()).orElseThrow();
         boolean connected = gmailConnectionRepository.findByUser(user).isPresent();
         return ResponseEntity.ok(Map.of("connected", connected));
+    }
+
+    @GetMapping("/sync")
+    public ResponseEntity<?> sync(@AuthenticationPrincipal UserDetails userDetails) {
+        User user = userRepository.findByEmail(userDetails.getUsername()).orElseThrow();
+        try {
+            List<GmailMessageSummary> results = gmailSyncService.searchBillingEmails(user);
+            return ResponseEntity.ok(Map.of("count", results.size(), "emails", results));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(Map.of("error", e.getMessage()));
+        } catch (Exception e) {
+            return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(Map.of("error", "Gmail sync failed: " + e.getMessage()));
+        }
+    }
+
+    @GetMapping("/extract/{messageId}")
+    public ResponseEntity<?> extract(@AuthenticationPrincipal UserDetails userDetails, @PathVariable String messageId) {
+        User user = userRepository.findByEmail(userDetails.getUsername()).orElseThrow();
+        try {
+            String body = gmailSyncService.getMessageBody(user, messageId);
+            if (body.isBlank()) {
+                return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                        .body(Map.of("error", "Could not extract readable content from this email"));
+            }
+            ExtractedSubscription result = geminiExtractionService.extract(body);
+            return ResponseEntity.ok(result);
+        } catch (Exception e) {
+            return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(Map.of("error", "Extraction failed: " + e.getMessage()));
+        }
     }
 }

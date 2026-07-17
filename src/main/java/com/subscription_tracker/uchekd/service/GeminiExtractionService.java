@@ -27,7 +27,9 @@ public class GeminiExtractionService {
             Decide if it represents a recurring subscription charge — not a one-off purchase, not a bank statement, not spam.
 
             If a field cannot be determined: use null for numbers, "UNKNOWN" for billingCycle, false for booleans.
-            isPriceChange should be true only if the email itself states or implies the price went up from a previous amount.
+            isPriceChange should be true only if the email itself explicitly states or clearly implies the price increased from a stated previous amount.
+            If isPriceChange is false, previousAmount MUST be null — do not populate it with any other number from the email.
+            Do not infer a previousAmount from unrelated figures (fees, taxes, other line items) — only from an explicit "was X, now Y" statement.
 
             Email content:
             ---
